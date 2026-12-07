@@ -158,9 +158,6 @@ pub fn loop_limit() -> u32 {
     })
 }
 
-/// One total loop-pass budget for all loops in one shader invocation.
-/// `LARP_SHADER_LOOP_BUDGET` accepts a positive decimal or `0x` hexadecimal value;
-/// unset, invalid, or zero leaves the existing per-loop limits unchanged.
 #[cfg(test)]
 thread_local! {
     static TEST_LOOP_BUDGET: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
@@ -171,6 +168,9 @@ pub(crate) fn set_test_loop_budget(budget: Option<u32>) -> Option<u32> {
     TEST_LOOP_BUDGET.replace(budget)
 }
 
+/// One total loop-pass budget for all loops in one shader invocation.
+/// `LARP_SHADER_LOOP_BUDGET` accepts a positive decimal or `0x` hexadecimal value;
+/// unset, invalid, or zero leaves the existing per-loop limits unchanged.
 pub fn loop_budget() -> Option<u32> {
     #[cfg(test)]
     if let Some(budget) = TEST_LOOP_BUDGET.get() {
