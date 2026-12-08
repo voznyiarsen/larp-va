@@ -1,0 +1,43 @@
+name: Build test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release:
+    name: Windows release build
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build larp (release)
+        run: cargo build --release -p larp --target x86_64-pc-windows-msvc
+
+      - name: Package artifact
+        shell: bash
+        run: |
+          mkdir -p dist/Larp/bin
+          cp target/x86_64-pc-windows-msvc/release/larp.exe dist/Larp/bin/larp.exe
+          if [ -f target/x86_64-pc-windows-msvc/release/larp.pdb ]; then
+            cp target/x86_64-pc-windows-msvc/release/larp.pdb dist/Larp/bin/larp.pdb
+          fi
+          cd dist && 7z a ../larp-windows-release.zip Larp
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: larp-windows-release
+          path: |
+            larp-windows-release.zip
+            target/x86_64-pc-windows-msvc/release/larp.exe
