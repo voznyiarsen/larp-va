@@ -8113,14 +8113,30 @@ impl Host {
     /// it is closed and sent.
     fn small_list(&self) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
-        let kept = {
+        let (kept, dead, dead_held) = {
             let mut pool = SMALL_LISTS.lock().unwrap_or_else(|e| e.into_inner());
-            // Those whose submission has finished give their allocators back.
-            for (_, lease, ..) in pool.iter_mut().filter(|(n, ..)| *n <= finished) {
-                *lease = None;
+            let mut kept = None;
+            let mut dead: Vec<SmallList> = Vec::new();
+            let mut dead_held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::new();
+            let mut i = 0;
+            while i < pool.len() {
+                if pool[i].0 <= finished {
+                    let (n, _lease, list, mut held) = pool.swap_remove(i);
+                    if kept.is_none() {
+                        dead_held.append(&mut held);
+                        kept = Some(list);
+                    } else {
+                        dead.push((n, None, list, held));
+                    }
+                } else {
+                    i += 1;
+                }
             }
-            pool.iter().position(|(n, ..)| *n <= finished).map(|i| pool.swap_remove(i).2)
+            (kept, dead, dead_held)
         };
+        // Drop finished command lists/shadows outside the pool lock.
+        drop(dead_held);
+        drop(dead);
         let list = match kept {
             Some(list) => list,
             None => self.closed_list(crate::allocators::DIRECT)?,
@@ -8425,19 +8441,32 @@ impl Host {
     /// a new one. [`keep_copy`] keeps it once it is closed and sent.
     fn copy_list(&self) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
-        let mut dropped_leases = Vec::new();
-        let kept = {
+        let (kept, dead, dropped_leases) = {
             let mut pool = COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner());
-            // Those whose submission has finished give their allocators back
-            // (dropped outside COPY_LISTS so allocator.Reset() does not hold the lock).
-            for (_, lease, _) in pool.iter_mut().filter(|(n, ..)| *n <= finished) {
-                if let Some(l) = lease.take() {
-                    dropped_leases.push(l);
+            let mut kept = None;
+            let mut dead: Vec<CopyList> = Vec::new();
+            let mut dropped_leases = Vec::new();
+            let mut i = 0;
+            while i < pool.len() {
+                if pool[i].0 <= finished {
+                    let (n, mut lease, list) = pool.swap_remove(i);
+                    if let Some(l) = lease.take() {
+                        dropped_leases.push(l);
+                    }
+                    if kept.is_none() {
+                        kept = Some(list);
+                    } else {
+                        dead.push((n, None, list));
+                    }
+                } else {
+                    i += 1;
                 }
             }
-            pool.iter().position(|(n, ..)| *n <= finished).map(|i| pool.swap_remove(i).2)
+            (kept, dead, dropped_leases)
         };
         drop(dropped_leases);
+        // Drop finished command lists outside the pool lock.
+        drop(dead);
         let list = match kept {
             Some(list) => list,
             None => self.closed_list(crate::allocators::COPY)?,
