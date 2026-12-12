@@ -1,9 +1,9 @@
 # Builds release/linux-v1.3.1 + cherry-picked larpcity/larp#5655
-# (views before readers: Xid 109 + 31 fix) on a Windows runner, following
-# upstream ci.yml's windows-build-test recipe, then overlays the built
-# larp.exe onto the official v1.3.1 Linux UPDATE zip and publishes it as a
-# prerelease on this fork.
-name: Build v1.3.1 + view-age (PR #5655)
+# (views before readers: Xid 109 + 31 fix) + cherry-picked larpcity/larp#3007
+# (invocation loop budget) on a Windows runner, following upstream ci.yml's
+# windows-build-test recipe, then overlays the built larp.exe onto the
+# official v1.3.1 Linux UPDATE zip and publishes it as a prerelease here.
+name: Build v1.3.1 + view-age + loop-budget (PR #5655 + #3007)
 
 on:
   push:
@@ -41,6 +41,9 @@ jobs:
 
       - name: Unit tests for larp-gpu (includes the view-age manifest test)
         run: cargo test --locked -p larp-gpu
+
+      - name: Unit tests for larp-shader (includes nested-loop budget tests)
+        run: cargo test --locked -p larp-shader
 
       - name: Build release binary
         run: cargo build --locked --release -p larp
@@ -88,13 +91,13 @@ jobs:
           exe_sha = hashlib.sha256(exe).hexdigest()
           sha = os.environ["GITHUB_SHA"]
           short = sha[:7]
-          out_name = f"larp-v1.3.1-linux-viewage5655-{short}-UPDATE.zip"
+          out_name = f"larp-v1.3.1-linux-va5655-lb3007-{short}-UPDATE.zip"
           build_txt = (
-              "LarpCity v1.3.1-linux + PR #5655 (views before readers) - Linux/Proton [Test]\n"
+              "LarpCity v1.3.1-linux + PR #5655 (views before readers) + PR #3007 (loop budget) - Linux/Proton [Test]\n"
               "Official LarpCity builds come only from https://github.com/larpcity/larp/releases (other \"larp\" builds, such as CNF builds and other forks, are separate projects).\n"
-              "Branch: release/linux-v1.3.1 + cherry-pick of larpcity/larp#5655 (fix/view-age-linux-v131 on voznyiarsen/larp-va)\n"
+              "Branch: release/linux-v1.3.1 + cherry-picks of larpcity/larp#5655 and #3007 (fix/view-age-linux-v131 on voznyiarsen/larp-va)\n"
               f"Commit: {sha}\n"
-              "Shader Cache Impact: vs v1.3.1-linux: NONE beyond runtime (view-age hold is runtime-only; LARP_VIEW_AGE excluded from warm manifest identity); replacement shaders unchanged\n"
+              "Shader Cache Impact: vs v1.3.1-linux: translator changed by #3007 (loop budget) - first start retranslates shaders once; replacement shaders unchanged\n"
               f"larp.exe SHA-256: {exe_sha.upper()}\n"
               "Overlaid on: LarpCity v1.3.1 - Linux/Proton (UPDATE)\n"
               "Built by GitHub Actions (windows-latest, upstream ci.yml recipe) on voznyiarsen/larp-va.\n"
@@ -118,13 +121,13 @@ jobs:
                   zout.writestr(ni, data)
           notes = tmp / "notes.md"
           notes.write_text(
-              f"**Test build: v1.3.1-linux (616b4395) + cherry-picked [larpcity/larp#5655](https://github.com/larpcity/larp/pull/5655)** "
-              f"(views before readers — Xid 109 + 31 fix for [#2974](https://github.com/larpcity/larp/issues/2974)), "
+              f"**Test build: v1.3.1-linux (616b4395) + cherry-picked [larpcity/larp#5655](https://github.com/larpcity/larp/pull/5655) (views before readers) and [larpcity/larp#3007](https://github.com/larpcity/larp/pull/3007) (invocation loop budget)** "
+              f"(Xid 109 + 31 fixes for [#2974](https://github.com/larpcity/larp/issues/2974)), "
               f"commit `{sha}` on [voznyiarsen/larp-va](https://github.com/voznyiarsen/larp-va) branch `fix/view-age-linux-v131`.\n\n"
               f"- `larp.exe` SHA-256: `{exe_sha}`\n"
               "- Install: extract over the folder that contains your `Larp` folder (same UPDATE steps as official v1.3.1 Linux). "
               "Saves/caches untouched by the zip; with a custom `larp.sh` layout keep your local files as they are.\n"
-              "- Shader cache impact vs v1.3.1: none expected (view-age is a runtime-only hold; `LARP_VIEW_AGE` is excluded from the warm-manifest identity). "
+              "- Shader cache impact vs v1.3.1: #3007 changes the translator identity - first start retranslates shaders once (like a full shader update), then builds pipelines. View-age (#5655) itself is runtime-only and excluded from the warm-manifest identity. Set `LARP_SHADER_LOOP_BUDGET=65536` before first start to translate with the budget on. "
               "`LARP_VIEW_AGE=0` gives the old behaviour on this exe for A/B; the log line `view age` counts young slot writes.\n"
               "- Built by GitHub Actions (windows-latest) following upstream `ci.yml`; exe overlaid onto the official "
               "`larp-v1.3.1-linux-linux-UPDATE.zip` (sha256 verified in the workflow).\n"
@@ -139,10 +142,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PUBLISH_GH: gh
         run: |
-          TAG="test-linux-v131-viewage5655-${GITHUB_SHA::7}"
-          ASSET="$(ls "$RUNNER_TEMP"/larp-v1.3.1-linux-viewage5655-*-UPDATE.zip)"
+          TAG="test-linux-v131-va5655lb3007-${GITHUB_SHA::7}"
+          ASSET="$(ls "$RUNNER_TEMP"/larp-v1.3.1-linux-va5655-lb3007-*-UPDATE.zip)"
           sha256sum "$ASSET"
-          TITLE="Test build: v1.3.1-linux + view-age fix (#5655), ${GITHUB_SHA::7}"
+          TITLE="Test build: v1.3.1-linux + view-age (#5655) + loop budget (#3007), ${GITHUB_SHA::7}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
           else
