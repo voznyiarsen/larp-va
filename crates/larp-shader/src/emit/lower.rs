@@ -16592,10 +16592,6 @@ mod int_image_load_tests {
         }
     }
 
-    fn emit_image_load_cs_with(load: [u32; 2], body: &[u32]) -> Vec<u8> {
-        emit_image_load_cs_with_wave64(load, body, false)
-    }
-
     fn emit_image_load_cs(body: &[u32]) -> Vec<u8> {
         emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), body)
     }
