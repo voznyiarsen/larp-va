@@ -1,0 +1,150 @@
+# Builds release/linux-v1.3.1 + cherry-picked larpcity/larp#5655
+# (views before readers: Xid 109 + 31 fix) on a Windows runner, following
+# upstream ci.yml's windows-build-test recipe, then overlays the built
+# larp.exe onto the official v1.3.1 Linux UPDATE zip and publishes it as a
+# prerelease on this fork.
+name: Build v1.3.1 + view-age (PR #5655)
+
+on:
+  push:
+    branches: [fix/view-age-linux-v131]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-viewage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Windows Build
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Unit tests for larp-gpu (includes the view-age manifest test)
+        run: cargo test --locked -p larp-gpu
+
+      - name: Build release binary
+        run: cargo build --locked --release -p larp
+
+      - name: Upload larp.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: larp-exe
+          path: target/release/larp.exe
+          retention-days: 7
+          if-no-files-found: error
+
+  package:
+    name: Package Linux UPDATE zip and publish release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASE_ZIP: larp-v1.3.1-linux-linux-UPDATE.zip
+      BASE_SHA256: d411960823a1d35d21ecbc1869a5df03827a22b64a7ab446233e013af21f58ba
+      BASE_URL: https://github.com/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-linux-linux-UPDATE.zip
+    steps:
+      - name: Download the built larp.exe
+        uses: actions/download-artifact@v4
+        with:
+          name: larp-exe
+          path: ${{ runner.temp }}/exe
+
+      - name: Download and verify the official v1.3.1 Linux UPDATE zip
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/$BASE_ZIP" "$BASE_URL"
+          echo "$BASE_SHA256  $RUNNER_TEMP/$BASE_ZIP" | sha256sum -c -
+          unzip -l "$RUNNER_TEMP/$BASE_ZIP" | head -n 30
+
+      - name: Overlay the built exe and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_GH: gh
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, zipfile, pathlib
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          base = tmp / os.environ["BASE_ZIP"]
+          exe = (tmp / "exe" / "larp.exe").read_bytes()
+          exe_sha = hashlib.sha256(exe).hexdigest()
+          sha = os.environ["GITHUB_SHA"]
+          short = sha[:7]
+          out_name = f"larp-v1.3.1-linux-viewage5655-{short}-UPDATE.zip"
+          build_txt = (
+              "LarpCity v1.3.1-linux + PR #5655 (views before readers) - Linux/Proton [Test]\n"
+              "Official LarpCity builds come only from https://github.com/larpcity/larp/releases (other \"larp\" builds, such as CNF builds and other forks, are separate projects).\n"
+              "Branch: release/linux-v1.3.1 + cherry-pick of larpcity/larp#5655 (fix/view-age-linux-v131 on voznyiarsen/larp-va)\n"
+              f"Commit: {sha}\n"
+              "Shader Cache Impact: vs v1.3.1-linux: NONE beyond runtime (view-age hold is runtime-only; LARP_VIEW_AGE excluded from warm manifest identity); replacement shaders unchanged\n"
+              f"larp.exe SHA-256: {exe_sha.upper()}\n"
+              "Overlaid on: LarpCity v1.3.1 - Linux/Proton (UPDATE)\n"
+              "Built by GitHub Actions (windows-latest, upstream ci.yml recipe) on voznyiarsen/larp-va.\n"
+          ).encode()
+          zin = zipfile.ZipFile(base)
+          print("base UPDATE entries:")
+          for i in zin.infolist(): print(" ", i.filename, i.file_size, oct(i.external_attr >> 16))
+          assert "Larp/bin/larp.exe" in zin.namelist(), "base zip has no Larp/bin/larp.exe"
+          assert "Larp/BUILD.txt" in zin.namelist(), "base zip has no Larp/BUILD.txt"
+          out = tmp / out_name
+          with zipfile.ZipFile(out, "w") as zout:
+              for info in zin.infolist():
+                  data = zin.read(info.filename)
+                  if info.filename == "Larp/bin/larp.exe": data = exe
+                  elif info.filename == "Larp/BUILD.txt": data = build_txt
+                  ni = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+                  ni.external_attr = info.external_attr
+                  ni.internal_attr = info.internal_attr
+                  ni.create_system = info.create_system
+                  ni.compress_type = zipfile.ZIP_DEFLATED
+                  zout.writestr(ni, data)
+          notes = tmp / "notes.md"
+          notes.write_text(
+              f"**Test build: v1.3.1-linux (616b4395) + cherry-picked [larpcity/larp#5655](https://github.com/larpcity/larp/pull/5655)** "
+              f"(views before readers — Xid 109 + 31 fix for [#2974](https://github.com/larpcity/larp/issues/2974)), "
+              f"commit `{sha}` on [voznyiarsen/larp-va](https://github.com/voznyiarsen/larp-va) branch `fix/view-age-linux-v131`.\n\n"
+              f"- `larp.exe` SHA-256: `{exe_sha}`\n"
+              "- Install: extract over the folder that contains your `Larp` folder (same UPDATE steps as official v1.3.1 Linux). "
+              "Saves/caches untouched by the zip; with a custom `larp.sh` layout keep your local files as they are.\n"
+              "- Shader cache impact vs v1.3.1: none expected (view-age is a runtime-only hold; `LARP_VIEW_AGE` is excluded from the warm-manifest identity). "
+              "`LARP_VIEW_AGE=0` gives the old behaviour on this exe for A/B; the log line `view age` counts young slot writes.\n"
+              "- Built by GitHub Actions (windows-latest) following upstream `ci.yml`; exe overlaid onto the official "
+              "`larp-v1.3.1-linux-linux-UPDATE.zip` (sha256 verified in the workflow).\n"
+          )
+          print("wrote", out, out.stat().st_size)
+          print("wrote", notes)
+          PY
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_GH: gh
+        run: |
+          TAG="test-linux-v131-viewage5655-${GITHUB_SHA::7}"
+          ASSET="$(ls "$RUNNER_TEMP"/larp-v1.3.1-linux-viewage5655-*-UPDATE.zip)"
+          sha256sum "$ASSET"
+          TITLE="Test build: v1.3.1-linux + view-age fix (#5655), ${GITHUB_SHA::7}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" --prerelease --title "$TITLE" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[] | {name, size, digest}]}'
