@@ -136,6 +136,7 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           PUBLISH_GH: gh
         run: |
           TAG="test-linux-v131-viewage5655-${GITHUB_SHA::7}"
